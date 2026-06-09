@@ -1,0 +1,22 @@
+{
+  "name": "ekklesia-independent-audit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "verify": "tsx src/cli.ts",
+    "verify-eligibility": "tsx src/eligibility-cli.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "^1.8.0",
+    "bech32": "^2.0.0",
+    "cbor-x": "^1.6.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.10",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.3"
+  }
+}
