@@ -1,4 +1,6 @@
+import { writeFile } from "node:fs/promises";
 import { formatAuditReport } from "./reporter";
+import { buildVoterReceipt } from "./receipt";
 import { verifyEkklesiaBallot } from "./verifier";
 import type { Network } from "./types";
 
@@ -42,6 +44,7 @@ async function main(): Promise<void> {
     blockfrostKey: requireString(args, "blockfrost-key"),
     ipfsGateway: typeof args["ipfs-gateway"] === "string" ? args["ipfs-gateway"] : undefined,
     fingerprint: typeof args.fingerprint === "string" ? args.fingerprint : undefined,
+    voter: typeof args.voter === "string" ? args.voter : undefined,
     maxVoteVersion: typeof args["max-vote-version"] === "string" ? Number(args["max-vote-version"]) : undefined,
     skipLineage: args["skip-lineage"] === true,
     skipHistory: args["skip-history"] === true,
@@ -49,6 +52,10 @@ async function main(): Promise<void> {
   });
 
   console.log(formatAuditReport(report));
+  if (typeof args["voter-receipt"] === "string") {
+    await writeFile(args["voter-receipt"], `${JSON.stringify(buildVoterReceipt(report), null, 2)}\n`, "utf8");
+    console.log(`\nWrote voter receipt -> ${args["voter-receipt"]}`);
+  }
 }
 
 main().catch((error) => {

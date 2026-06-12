@@ -25,6 +25,7 @@ pnpm-debug.log*
 snapshot.json
 calidus-to-pool.json
 audit-export*.json
+*receipt*.json
 results.json
 proof-package.json
 vote-*.json

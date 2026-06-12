@@ -171,6 +171,31 @@ export interface AuditReport {
     credentialMatched: boolean;
   }>;
   historyResults: Array<{ voterToken: string; entries: number }>;
+  selectedVoter?: {
+    voterToken: string;
+    voterId: string;
+    role: string;
+    version: number;
+    calidusId?: string;
+    voteHash: string;
+    leafHash: string;
+    merkleProof: Array<{ siblingHex: string }>;
+    signatureVerified: boolean;
+    historyEntries?: number;
+    history: Array<{
+      version: number;
+      txHash?: string;
+      timestamp: number | string;
+      voteHash: string;
+      status: "COUNTED" | "superseded";
+    }>;
+    answers: Array<{
+      questionId: string;
+      title?: string;
+      selection?: unknown[];
+      abstain?: boolean;
+    }>;
+  };
   lineage?: {
     fanoutTxHash?: string;
     fanoutInputAddress?: string;

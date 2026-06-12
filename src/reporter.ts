@@ -30,6 +30,16 @@ function roleEntries(record: Record<string, number>): Array<[string, number]> {
   });
 }
 
+function selectionText(selection: unknown[] | undefined, abstain?: boolean): string {
+  if (abstain === true) {
+    return "abstain";
+  }
+  if (!selection || selection.length === 0) {
+    return "[]";
+  }
+  return JSON.stringify(selection);
+}
+
 export function formatAuditReport(report: AuditReport): string {
   const lines: string[] = [];
   const stats = checkStats(report);
@@ -148,6 +158,44 @@ export function formatAuditReport(report: AuditReport): string {
   report.summary.questions.forEach((question, index) => {
     lines.push(`    Q${index + 1} [${question.questionId}]  ${question.title ?? question.method}`);
   });
+  if (report.selectedVoter) {
+    lines.push("");
+    lines.push("--- Selected voter verification");
+    lines.push(`  voter token:   ${report.selectedVoter.voterToken}`);
+    lines.push(`  voter id:      ${report.selectedVoter.voterId}`);
+    lines.push(`  role:          ${report.selectedVoter.role}`);
+    lines.push(`  vote version:  v${report.selectedVoter.version}`);
+    if (report.selectedVoter.calidusId) {
+      lines.push(`  calidus key:   ${report.selectedVoter.calidusId}`);
+    }
+    lines.push(`  voteHash:      ${report.selectedVoter.voteHash}`);
+    lines.push(`  merkle leaf:   ${report.selectedVoter.leafHash}`);
+    const counted = report.selectedVoter.history.find((entry) => entry.status === "COUNTED");
+    if (counted?.txHash) {
+      lines.push(`  Hydra txHash:  ${counted.txHash}`);
+    }
+    lines.push(`  signature:     ${report.selectedVoter.signatureVerified ? "verified" : "not checked"}`);
+    if (report.selectedVoter.historyEntries !== undefined) {
+      lines.push(
+        `  history:       ${report.selectedVoter.historyEntries} entr${report.selectedVoter.historyEntries === 1 ? "y" : "ies"} verified`,
+      );
+    }
+    lines.push("");
+    lines.push("  YOUR ANSWERS (cryptographically anchored to the on-chain merkle root):");
+    for (const answer of report.selectedVoter.answers) {
+      lines.push(`    Q [${answer.questionId}] ${answer.title ?? ""}`.trimEnd());
+      lines.push(`       -> ${selectionText(answer.selection, answer.abstain)}`);
+    }
+    if (report.selectedVoter.history.length > 1) {
+      lines.push("");
+      lines.push("  RE-VOTE HISTORY");
+      for (const entry of report.selectedVoter.history) {
+        lines.push(
+          `    v${entry.version}  ${entry.status.padEnd(10)}  ${entry.txHash ?? "no-tx"}  ${entry.timestamp}`,
+        );
+      }
+    }
+  }
   lines.push("");
   lines.push(SEP);
   lines.push(`AUDIT ${stats.failed === 0 ? "PASSED" : "FAILED"}  (${stats.passed} checks, ${stats.failed} failures)`);

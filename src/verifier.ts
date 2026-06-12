@@ -28,6 +28,7 @@ export interface VerifyOptions {
   blockfrostKey: string;
   ipfsGateway?: string;
   fingerprint?: string;
+  voter?: string;
   maxVoteVersion?: number;
   skipLineage?: boolean;
   skipHistory?: boolean;
@@ -155,6 +156,14 @@ function countByRole(voters: Array<{ role: string }>): Record<string, number> {
     counts[voter.role] = (counts[voter.role] ?? 0) + 1;
   }
   return counts;
+}
+
+function voterMatches(matched: MatchedEvidence, selector: string): boolean {
+  return (
+    matched.proofEntry.name === selector ||
+    matched.evidence.ekklesia.voterId === selector ||
+    matched.evidence.ekklesia.calidusDeclaration?.calidusId === selector
+  );
 }
 
 function participationSummary(voters: Array<{ role: string; votes: Array<{ selection?: unknown[]; abstain?: boolean }> }>) {
@@ -337,6 +346,46 @@ export async function verifyEkklesiaBallot(options: VerifyOptions): Promise<Audi
 
   const votersByRole = resultRecord(resultsResponse.json, "votersByRole") ?? countByRole(voters);
   const totalVoters = resultNumber(resultsResponse.json, "totalVoters") ?? matchedEvidence.length;
+  let selectedVoter: AuditReport["selectedVoter"];
+  if (options.voter) {
+    const selected = matchedEvidence.find((matched) => voterMatches(matched, options.voter!));
+    if (!selected) {
+      throw new Error(`Selected voter ${options.voter} was not found in verified evidence`);
+    }
+    selectedVoter = {
+      voterToken: selected.proofEntry.name,
+      voterId: selected.evidence.ekklesia.voterId,
+      role:
+        selected.evidence.ekklesia.credentialHrp ??
+        selected.evidence.responderRole ??
+        "unknown",
+      version: selected.version,
+      calidusId: selected.evidence.ekklesia.calidusDeclaration?.calidusId,
+      voteHash: selected.proofEntry.contentHashHex,
+      leafHash: selected.proofEntry.leafHashHex,
+      merkleProof: selected.proofEntry.merkleProof,
+      signatureVerified: signatureResults.some(
+        (signature) =>
+          signature.voterToken === selected.proofEntry.name &&
+          signature.valid &&
+          signature.credentialMatched,
+      ),
+      historyEntries: historyResults.find((history) => history.voterToken === selected.proofEntry.name)?.entries,
+      history: (selected.history ?? []).map((entry, index, entries) => ({
+        version: entry.version,
+        txHash: entry.txHash,
+        timestamp: entry.timestamp,
+        voteHash: entry.voteHash,
+        status: index === entries.length - 1 ? "COUNTED" : "superseded",
+      })),
+      answers: selected.evidence.ekklesia.signedPayload.votes.map((vote) => ({
+        questionId: vote.questionId,
+        title: ballotResponse.json.questions.find((question) => question.questionId === vote.questionId)?.question,
+        selection: vote.selection,
+        abstain: vote.abstain,
+      })),
+    };
+  }
 
   return {
     network: options.network,
@@ -366,8 +415,8 @@ export async function verifyEkklesiaBallot(options: VerifyOptions): Promise<Audi
       voterToken: matched.proofEntry.name,
       voterId: matched.evidence.ekklesia.voterId,
       role:
-        matched.evidence.responderRole ??
         matched.evidence.ekklesia.credentialHrp ??
+        matched.evidence.responderRole ??
         "unknown",
       credentialHrp: matched.evidence.ekklesia.credentialHrp,
       calidusId: matched.evidence.ekklesia.calidusDeclaration?.calidusId,
@@ -375,6 +424,7 @@ export async function verifyEkklesiaBallot(options: VerifyOptions): Promise<Audi
     })),
     signatureResults,
     historyResults,
+    selectedVoter,
     lineage,
     tallyResults,
     summary: {

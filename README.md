@@ -43,11 +43,62 @@ COSE signatures, history/window checks, lineage, re-tally, and tally summary.
 Optional flags:
 
 - `--fingerprint <hex>` selects one ballot if the admin wallet holds multiple pairs.
+- `--voter <voter-token-or-id>` verifies the full ballot and prints a selected-voter receipt section.
+- `--voter-receipt <path>` writes a portable JSON receipt for the selected voter.
 - `--ipfs-gateway <url>` overrides `https://ipfs.io/ipfs`.
 - `--max-vote-version <n>` changes the re-vote probe limit; default is `10`.
 - `--skip-lineage`, `--skip-history`, `--skip-signatures` are for development only.
 
 An audit with skipped checks should not be treated as complete.
+
+## Verify One Voter
+
+Use `--voter` to run the full ballot audit and print a focused selected-voter
+section. The voter selector may be the 58-character voter token name from the
+proof package, a bech32 voter id, or a Calidus id.
+
+```bash
+npm run verify -- \
+  --network preprod \
+  --admin addr_test1vzff97n0qskmzg7vpp889f9pq5urk8ujtgltket83ptxulgrp2lj6 \
+  --blockfrost-key '<preprod blockfrost project id>' \
+  --voter 0618f368d03d480a070a616653f7a8f55a6ceb46262c393b59b5e65774
+```
+
+The selected-voter section includes:
+
+- voter token and voter id
+- role
+- vote version
+- Calidus key, when present
+- committed vote hash and Merkle leaf hash
+- Hydra transaction hash for the counted vote
+- signature and history status
+- signed answers
+- re-vote history, when multiple versions exist
+
+To write a portable JSON receipt:
+
+```bash
+npm run verify -- \
+  --network preprod \
+  --admin addr_test1vzff97n0qskmzg7vpp889f9pq5urk8ujtgltket83ptxulgrp2lj6 \
+  --blockfrost-key '<preprod blockfrost project id>' \
+  --voter 0618f368d03d480a070a616653f7a8f55a6ceb46262c393b59b5e65774 \
+  --voter-receipt my-vote-receipt.json
+```
+
+The receipt contains ballot anchors, the selected voter's token/id, vote hash,
+Merkle proof, signed answers, vote history, and a short verification recipe.
+
+Comparison with the Ekklesia `audit_ballot.py --voter` output found no material
+audit inconsistency for the checked selected voter. Both scripts agreed on the
+selected voter, voter id, Calidus key, vote hash, Hydra transaction, answers,
+Merkle inclusion, evidence hash, COSE signature, and vote-history/window checks.
+The main output difference is scope: the Ekklesia script narrows per-voter steps
+to the selected voter and skips re-tally in `--voter` mode, while this verifier
+still checks the full ballot and re-tally before printing the selected-voter
+section.
 
 ## Run Eligibility / Voting-Power Check
 
