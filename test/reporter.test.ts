@@ -145,3 +145,118 @@ test("formats audit output as sequenced auditor steps", () => {
   assert.match(output, /\[fanout\]\s+tx 1234567890abcdef/);
   assert.match(output, /AUDIT PASSED\s+\(1 checks, 0 failures\)/);
 });
+
+test("formats collected audit failures in their audit steps", () => {
+  const report: AuditReport = {
+    network: "mainnet",
+    admin: "addr1authority",
+    blockfrostBase: "https://cardano-mainnet.blockfrost.io/api/v0",
+    ipfsGateway: "https://ipfs.io/ipfs",
+    utxoCount: 4,
+    ballotPairs: [{ fingerprint: "fingerprint1", complete: true }],
+    fingerprint: "fingerprint1",
+    policyId: "policy1",
+    checks: [
+      { name: "Merkle proof for voter-ok", ok: true },
+      { name: "Merkle proof for voter-bad-proof", ok: false, detail: "proof did not reproduce root" },
+      { name: "vote evidence hash for voter-ok", ok: true, detail: "v2" },
+      { name: "vote evidence hash for voter-missing", ok: false, detail: "NO version 1..10 reproduced voteHash" },
+      { name: "COSE signature for voter-ok", ok: true },
+      { name: "COSE signature for voter-bad-signature", ok: false, detail: "signedPayload.ballotId mismatch" },
+      { name: "history chain for voter-ok", ok: true },
+      { name: "history chain for voter-bad-history", ok: false, detail: "last voteHash mismatch" },
+      { name: "question tally q1", ok: false, detail: "published tally mismatch" },
+      { name: "(601) lineage reaches Hydra fanout", ok: false, detail: "fanout not found" },
+    ],
+    ballot: {
+      schemaVersion: 1,
+      title: "Mainnet Ballot",
+      namespace: "vote.ekklesia.test",
+      authority: "addr1authority",
+      merkleRoot: "root600",
+      ballotCid: "QmBallot",
+      questionCount: 1,
+      windowOpen: "2026-05-26T12:00:00.000Z",
+      windowClose: "2026-06-12T12:00:00.000Z",
+      endEpoch: 636,
+    },
+    settlement: {
+      schemaVersion: 1,
+      ballotId: "ballot1",
+      resultsHash: "resultsHash",
+      evidenceCid: "QmEvidence",
+      evidenceMerkleRoot: "evidenceRoot",
+    },
+    voterCount: 1,
+    ballotRoot: {
+      fullQuestionRoot: "root600",
+      contentHashOnlyRoot: "otherRoot",
+      matchedMode: "full-question",
+    },
+    resultsBytes: 1234,
+    proofEntries: [
+      { name: "voter-ok", contentHashHex: "aa", leafHashHex: "bb", merkleProof: [] },
+      { name: "voter-bad-proof", contentHashHex: "cc", leafHashHex: "dd", merkleProof: [] },
+      { name: "voter-missing", contentHashHex: "ee", leafHashHex: "ff", merkleProof: [] },
+    ],
+    evidenceMatches: [
+      { voterToken: "voter-ok", version: 2 },
+      { voterToken: "voter-missing", ok: false, detail: "NO version 1..10 reproduced voteHash" },
+    ],
+    voters: [
+      {
+        voterToken: "voter-ok",
+        voterId: "drep1voter",
+        role: "drep",
+        credentialHrp: "drep",
+        version: 2,
+      },
+    ],
+    signatureResults: [
+      {
+        voterToken: "voter-ok",
+        credentialHrp: "drep",
+        calidus: false,
+        valid: true,
+        credentialMatched: true,
+      },
+      {
+        voterToken: "voter-bad-signature",
+        credentialHrp: "drep",
+        calidus: false,
+        valid: false,
+        credentialMatched: false,
+        detail: "signedPayload.ballotId mismatch",
+      },
+    ],
+    historyResults: [
+      { voterToken: "voter-ok", entries: 2 },
+      { voterToken: "voter-bad-history", ok: false, detail: "last voteHash mismatch" },
+    ],
+    lineage: {
+      rebalanceHops: 0,
+      warnings: ["fanout not found"],
+    },
+    tallyResults: [{ questionId: "q1", method: "binary", title: "Question 1", ok: false, detail: "published tally mismatch" }],
+    summary: {
+      totalVoters: 1,
+      votersByRole: { drep: 1 },
+      participation: {
+        active: 1,
+        abstainOnly: 0,
+        byRole: { drep: { active: 1, abstainOnly: 0 } },
+      },
+      questions: [{ questionId: "q1", method: "binary", title: "Question 1" }],
+    },
+  };
+
+  const output = formatAuditReport(report);
+
+  assert.match(output, /\[FAIL\]\s+voter voter-bad-proof -> root \(proof did not reproduce root\)/);
+  assert.match(output, /\[FAIL\]\s+voter voter-missing -> NO version 1\.\.10 reproduced voteHash/);
+  assert.match(output, /\[FAIL\]\s+voter voter-bad-signature: signedPayload\.ballotId mismatch/);
+  assert.match(output, /\[FAIL\]\s+voter voter-bad-history: last voteHash mismatch/);
+  assert.match(output, /\[FAIL\]\s+Q q1 \(binary\): published tally mismatch/);
+  assert.match(output, /\[FAIL\]\s+\(601\) lineage reaches Hydra fanout: fanout not found/);
+  assert.match(output, /AUDIT FAILED\s+\(4 checks, 6 failures\)/);
+});

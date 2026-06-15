@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   assessEligibility,
@@ -73,6 +74,30 @@ test("matches voters against snapshot entries and Calidus registry", () => {
   assert.equal(assessment.voters[0]!.snapshotVotingPower, "100");
   assert.equal(assessment.voters[1]!.snapshotVotingPower, "200");
   assert.equal(assessment.voters[1]!.checks.find((check) => check.name === "calidus-to-pool")?.status, "ok");
+});
+
+test("accepts the documented mock authority snapshot fixture", () => {
+  const fixture = JSON.parse(readFileSync("examples/mock-authority-snapshot.json", "utf8")) as unknown;
+  const snapshot = loadSnapshotFromJson(fixture, "examples/mock-authority-snapshot.json");
+
+  const assessment = assessEligibility({
+    network: "preprod",
+    admin: "addr_test1authority",
+    fingerprint: "fingerprint1",
+    ballotId: "ballot1",
+    voters,
+    snapshot,
+  });
+
+  assert.equal(assessment.summary.fail, 0);
+  assert.equal(assessment.summary.unchecked, 0);
+  assert.equal(snapshot.snapshotEpoch, 4114);
+  assert.equal(assessment.voters[0]!.snapshotVotingPower, "123456789");
+  assert.equal(assessment.voters[1]!.snapshotVotingPower, "987654321");
+  assert.equal(
+    assessment.voters[1]!.checks.find((check) => check.name === "calidus-to-pool")?.detail,
+    "Calidus calidus1hot maps to pool pool1xyz",
+  );
 });
 
 test("fails when a voter is not present in the provided snapshot", () => {

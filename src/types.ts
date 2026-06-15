@@ -154,7 +154,7 @@ export interface AuditReport {
   };
   resultsBytes: number;
   proofEntries: ProofPackageEntry[];
-  evidenceMatches: Array<{ voterToken: string; version: number }>;
+  evidenceMatches: Array<{ voterToken: string; version?: number; ok?: boolean; detail?: string }>;
   voters: Array<{
     voterToken: string;
     voterId: string;
@@ -169,8 +169,9 @@ export interface AuditReport {
     calidus: boolean;
     valid: boolean;
     credentialMatched: boolean;
+    detail?: string;
   }>;
-  historyResults: Array<{ voterToken: string; entries: number }>;
+  historyResults: Array<{ voterToken: string; entries?: number; ok?: boolean; detail?: string }>;
   selectedVoter?: {
     voterToken: string;
     voterId: string;
@@ -202,7 +203,7 @@ export interface AuditReport {
     rebalanceHops: number;
     warnings: string[];
   };
-  tallyResults: Array<{ questionId: string; method: string; title?: string; ok: boolean }>;
+  tallyResults: Array<{ questionId: string; method: string; title?: string; ok: boolean; detail?: string }>;
   summary: {
     totalVoters: number;
     votersByRole: Record<string, number>;

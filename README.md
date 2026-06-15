@@ -1,123 +1,137 @@
 # Ekklesia Independent Audit
 
-Independent TypeScript verifier for Ekklesia Hydra-backed ballots.
+Independent TypeScript verifier for Ekklesia Hydra-backed ballot evidence.
 
-This project does not import or call `audit_ballot.py`. It uses the Ekklesia
-technical data model directly:
+This verifier does not import or call Ekklesia's `audit_ballot.py`. It follows
+the Ekklesia data model directly and cross-checks the on-chain ballot anchors,
+IPFS evidence, voter proofs, signatures, vote history, and recomputed tallies.
 
-- Cardano L1 admin UTxOs from Blockfrost
-- CIP-68 `(600)` / `(601)` token prefixes
-- Plutus inline datum decoding
-- IPFS ballot and evidence artifacts
-- BLAKE2b-256 Merkle roots and file hashes
-- COSE_Sign1 Ed25519 witness verification
-- vote-history chain and voting-window checks
-- independent binary / likert tally recomputation
+## What It Checks
 
-## Install
+- Finds the CIP-68 `(600)` ballot-definition token and `(601)` ballot-instance token at the admin wallet.
+- Decodes the on-chain inline datums.
+- Fetches ballot and evidence artifacts from IPFS.
+- Recomputes the ballot Merkle root.
+- Verifies `results.json` against the on-chain `resultsHash`.
+- Verifies `proof-package.json` against the on-chain evidence Merkle root.
+- Verifies every voter Merkle inclusion proof.
+- Verifies every committed vote evidence hash.
+- Verifies COSE_Sign1 Ed25519 signatures and voter credential/key matches.
+- Verifies vote-history chains and voting-window enforcement.
+- Confirms the `(601)` UTxO lineage reaches Hydra fanout.
+- Independently recomputes binary and likert tallies.
+- Optionally checks eligibility, voting power, and Calidus-to-pool mapping when an authority snapshot is provided.
+
+## Requirements
+
+- Node.js 20 or newer.
+- A Blockfrost project key for the target Cardano network.
+- The Ekklesia admin wallet address for the ballot.
+- Optional: authority snapshot JSON for eligibility/voting-power checks.
+- Optional: Calidus-to-pool map JSON if it is not embedded in the snapshot.
+
+Install dependencies:
 
 ```bash
 npm install
 ```
 
-## Run Unit Tests
+Verify the local code:
 
 ```bash
 npm test
 npm run typecheck
 ```
 
-## Run Live Preprod Audit
+## Run Full Ballot Audit
+
+Use the same command shape for `preprod`, `preview`, or `mainnet`.
 
 ```bash
 npm run verify -- \
-  --network preprod \
-  --admin addr_test1vzff97n0qskmzg7vpp889f9pq5urk8ujtgltket83ptxulgrp2lj6 \
-  --blockfrost-key '<preprod blockfrost project id>'
+  --network <preprod|preview|mainnet> \
+  --admin '<ekklesia-admin-address>' \
+  --blockfrost-key '<blockfrost-project-key>'
 ```
 
-The CLI prints a sequenced audit trace: inline datums, ballot Merkle root,
-results hash, proof package root, per-voter Merkle proofs, evidence hashes,
-COSE signatures, history/window checks, lineage, re-tally, and tally summary.
+If the admin wallet has multiple ballot pairs, select one explicitly:
 
-Optional flags:
+```bash
+npm run verify -- \
+  --network <preprod|preview|mainnet> \
+  --admin '<ekklesia-admin-address>' \
+  --blockfrost-key '<blockfrost-project-key>' \
+  --fingerprint '<ballot-fingerprint-hex>'
+```
 
-- `--fingerprint <hex>` selects one ballot if the admin wallet holds multiple pairs.
-- `--voter <voter-token-or-id>` verifies the full ballot and prints a selected-voter receipt section.
-- `--voter-receipt <path>` writes a portable JSON receipt for the selected voter.
-- `--ipfs-gateway <url>` overrides `https://ipfs.io/ipfs`.
-- `--max-vote-version <n>` changes the re-vote probe limit; default is `10`.
-- `--skip-lineage`, `--skip-history`, `--skip-signatures` are for development only.
-
-An audit with skipped checks should not be treated as complete.
+The command prints a step-by-step audit trace and ends with `AUDIT PASSED` only
+when all enabled cryptographic, history, lineage, and tally checks pass.
 
 ## Verify One Voter
 
-Use `--voter` to run the full ballot audit and print a focused selected-voter
-section. The voter selector may be the 58-character voter token name from the
-proof package, a bech32 voter id, or a Calidus id.
+Use `--voter` to print a focused selected-voter section after the full ballot
+audit. The selector may be the voter token from the proof package, a bech32
+voter id, or a Calidus id.
 
 ```bash
 npm run verify -- \
-  --network preprod \
-  --admin addr_test1vzff97n0qskmzg7vpp889f9pq5urk8ujtgltket83ptxulgrp2lj6 \
-  --blockfrost-key '<preprod blockfrost project id>' \
-  --voter 0618f368d03d480a070a616653f7a8f55a6ceb46262c393b59b5e65774
+  --network <preprod|preview|mainnet> \
+  --admin '<ekklesia-admin-address>' \
+  --blockfrost-key '<blockfrost-project-key>' \
+  --voter '<voter-token-or-id>'
 ```
-
-The selected-voter section includes:
-
-- voter token and voter id
-- role
-- vote version
-- Calidus key, when present
-- committed vote hash and Merkle leaf hash
-- Hydra transaction hash for the counted vote
-- signature and history status
-- signed answers
-- re-vote history, when multiple versions exist
 
 To write a portable JSON receipt:
 
 ```bash
 npm run verify -- \
-  --network preprod \
-  --admin addr_test1vzff97n0qskmzg7vpp889f9pq5urk8ujtgltket83ptxulgrp2lj6 \
-  --blockfrost-key '<preprod blockfrost project id>' \
-  --voter 0618f368d03d480a070a616653f7a8f55a6ceb46262c393b59b5e65774 \
-  --voter-receipt my-vote-receipt.json
+  --network <preprod|preview|mainnet> \
+  --admin '<ekklesia-admin-address>' \
+  --blockfrost-key '<blockfrost-project-key>' \
+  --voter '<voter-token-or-id>' \
+  --voter-receipt '<receipt-output.json>'
 ```
 
-The receipt contains ballot anchors, the selected voter's token/id, vote hash,
-Merkle proof, signed answers, vote history, and a short verification recipe.
+The selected-voter section includes the voter token/id, role, version, Calidus
+key when present, committed vote hash, Merkle leaf, Hydra transaction hash,
+signature status, history status, signed answers, and re-vote history when
+present.
 
-Comparison with the Ekklesia `audit_ballot.py --voter` output found no material
-audit inconsistency for the checked selected voter. Both scripts agreed on the
-selected voter, voter id, Calidus key, vote hash, Hydra transaction, answers,
-Merkle inclusion, evidence hash, COSE signature, and vote-history/window checks.
-The main output difference is scope: the Ekklesia script narrows per-voter steps
-to the selected voter and skips re-tally in `--voter` mode, while this verifier
-still checks the full ballot and re-tally before printing the selected-voter
-section.
+## Run Eligibility And Voting-Power Check
 
-## Run Eligibility / Voting-Power Check
-
-The supplemental checker runs the normal ballot audit first, then assesses the
-verified voter list against an authority snapshot when one is provided.
+The eligibility checker runs the full ballot audit first, then compares the
+verified voter list against an authority snapshot.
 
 ```bash
 npm run verify-eligibility -- \
-  --network preprod \
-  --admin addr_test1vzff97n0qskmzg7vpp889f9pq5urk8ujtgltket83ptxulgrp2lj6 \
-  --blockfrost-key '<preprod blockfrost project id>' \
-  --snapshot ./snapshot.json
+  --network <preprod|preview|mainnet> \
+  --admin '<ekklesia-admin-address>' \
+  --blockfrost-key '<blockfrost-project-key>' \
+  --snapshot '<authority-snapshot.json>'
 ```
 
-The snapshot may be a local JSON file or an HTTP(S) URL. Supported snapshot
-shapes are intentionally flexible: `eligibleKeys`, `voters`, `eligibleVoters`,
-`entries`, and `votingPowers` are accepted. Entries may include `voterId`,
-`voterToken`, `role`/`group`, `votingPower`, `poolId`, `calidusId`, and
-`eligible`.
+If Calidus-to-pool mappings are delivered separately:
+
+```bash
+npm run verify-eligibility -- \
+  --network <preprod|preview|mainnet> \
+  --admin '<ekklesia-admin-address>' \
+  --blockfrost-key '<blockfrost-project-key>' \
+  --snapshot '<authority-snapshot.json>' \
+  --calidus-map '<calidus-to-pool.json>'
+```
+
+Supported snapshot fields are intentionally flexible. The snapshot may use
+`eligibleKeys`, `voters`, `eligibleVoters`, `entries`, or `votingPowers`.
+Entries may include:
+
+- `voterId`
+- `voterToken`
+- `role` or `group`
+- `votingPower`, `voting_power`, or `power`
+- `poolId`
+- `calidusId`
+- `eligible`
 
 For Calidus checks, include either `calidusToPool` in the snapshot:
 
@@ -129,23 +143,43 @@ For Calidus checks, include either `calidusToPool` in the snapshot:
 }
 ```
 
-or provide a separate map:
+or pass the same mapping through `--calidus-map`.
 
-```bash
-npm run verify-eligibility -- \
-  --network preprod \
-  --admin addr_test1vzff97n0qskmzg7vpp889f9pq5urk8ujtgltket83ptxulgrp2lj6 \
-  --blockfrost-key '<preprod blockfrost project id>' \
-  --snapshot ./snapshot.json \
-  --calidus-map ./calidus-to-pool.json
-```
+A structural mock snapshot is provided at
+`examples/mock-authority-snapshot.json`. It is only a parser/checker fixture for
+the expected authority-snapshot shape. It is not evidence for any real ballot.
+Final eligibility and voting-power conclusions require the real authority
+snapshot for the audited ballot.
 
-Without a snapshot, the script reports eligibility and voting power as
-`UNCHECKED`. Without a Calidus registry mapping, Calidus-to-pool is also
-`UNCHECKED`; the COSE signer check from the ballot audit only proves that the
-Calidus key signed the vote, not that the key was registered to the pool on L1.
+## Useful Options
 
-By default the checker also fetches current Blockfrost DRep/pool data for
-sanity context. These current-chain lookups are reported as `WARN` because they
-are not a historical snapshot at the ballot epoch. Use `--skip-public-chain` to
-disable those lookups.
+- `--ipfs-gateway <url>`: override the default `https://ipfs.io/ipfs` gateway.
+- `--fingerprint <hex>`: select a ballot when the admin wallet has multiple ballot pairs.
+- `--voter <voter-token-or-id>`: print selected-voter verification details.
+- `--voter-receipt <path>`: write a selected-voter JSON receipt.
+- `--max-vote-version <n>`: change the re-vote probe limit; default is `50`.
+- `--skip-lineage`: development only; disables Hydra fanout lineage verification.
+- `--skip-history`: development only; disables vote-history verification.
+- `--skip-signatures`: development only; disables COSE signature verification.
+- `--skip-public-chain`: eligibility command only; disables current Blockfrost DRep/pool sanity lookups.
+
+An audit run with skipped checks should not be treated as a complete audit.
+
+## Output Interpretation
+
+`AUDIT PASSED` means the enabled cryptographic evidence, history, lineage, and
+tally checks passed for the supplied ballot anchors.
+
+`AUDIT INCOMPLETE` in the eligibility command means the cryptographic audit may
+have passed, but eligibility, voting power, or Calidus mapping could not be
+fully checked because the required authority source was not provided.
+
+Current Blockfrost DRep/pool lookups are reported as sanity context only. They
+are not a replacement for the historical authority snapshot used for the ballot.
+
+## Generated Files
+
+Real authority snapshots, Calidus maps, receipts, downloaded result/proof/vote
+files, and history exports are ignored by `.gitignore` to avoid accidentally
+committing sensitive or generated audit artifacts. The mock fixture under
+`examples/` is intentionally tracked for tests.

@@ -52,6 +52,9 @@ async function main(): Promise<void> {
   });
 
   console.log(formatAuditReport(report));
+  if (report.checks.some((check) => !check.ok)) {
+    process.exitCode = 1;
+  }
   if (typeof args["voter-receipt"] === "string") {
     await writeFile(args["voter-receipt"], `${JSON.stringify(buildVoterReceipt(report), null, 2)}\n`, "utf8");
     console.log(`\nWrote voter receipt -> ${args["voter-receipt"]}`);

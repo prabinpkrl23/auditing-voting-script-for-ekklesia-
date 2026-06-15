@@ -1,0 +1,25 @@
+{
+  "snapshotHash": "mock-authority-snapshot-blake2b256-placeholder",
+  "snapshotEpoch": 4114,
+  "eligibleKeys": [
+    {
+      "voterId": "drep1abc",
+      "voterToken": "token-drep",
+      "role": "drep",
+      "votingPower": "123456789",
+      "eligible": true
+    },
+    {
+      "voterId": "pool1xyz",
+      "voterToken": "token-pool",
+      "role": "pool",
+      "votingPower": "987654321",
+      "poolId": "pool1xyz",
+      "calidusId": "calidus1hot",
+      "eligible": true
+    }
+  ],
+  "calidusToPool": {
+    "calidus1hot": "pool1xyz"
+  }
+}

@@ -6,6 +6,18 @@ function ok(message: string): string {
   return `  [OK]   ${message}`;
 }
 
+function fail(message: string): string {
+  return `  [FAIL] ${message}`;
+}
+
+function formatFailureDetail(detail?: string): string {
+  return detail ? ` (${detail})` : "";
+}
+
+function checkFor(report: AuditReport, name: string): { ok: boolean; detail?: string } | undefined {
+  return report.checks.find((check) => check.name === name);
+}
+
 function short(value: string | undefined, keep = 16): string {
   if (!value) {
     return "";
@@ -93,38 +105,65 @@ export function formatAuditReport(report: AuditReport): string {
 
   lines.push("--- Step 5: per-voter merkle inclusion proofs walk back to the on-chain root");
   for (const entry of report.proofEntries) {
-    lines.push(ok(`voter ${entry.name} -> root`));
+    const check = checkFor(report, `Merkle proof for ${entry.name}`);
+    if (check?.ok === false) {
+      lines.push(fail(`voter ${entry.name} -> root${formatFailureDetail(check.detail)}`));
+    } else {
+      lines.push(ok(`voter ${entry.name} -> root`));
+    }
   }
   lines.push("");
 
   lines.push("--- Step 6: per-voter evidence file blake2b_256 matches each committed voteHash");
   for (const evidence of report.evidenceMatches) {
-    lines.push(ok(`voter ${evidence.voterToken} -> v${evidence.version} matches committed voteHash`));
+    if (evidence.ok === false) {
+      lines.push(fail(`voter ${evidence.voterToken} -> ${evidence.detail ?? "NO matching vote evidence"}`));
+    } else {
+      lines.push(ok(`voter ${evidence.voterToken} -> v${evidence.version} matches committed voteHash`));
+    }
   }
   lines.push("");
 
   lines.push("--- Step 7: per-voter COSE_Sign1 signatures verify");
   for (const signature of report.signatureResults) {
-    const suffix = signature.calidus
-      ? "matched calidus key (pool delegation requires L1 cert lookup to verify, see notes)"
-      : `matched ${signature.credentialHrp} key credential`;
     const calidus = signature.calidus ? " (calidus)" : "";
-    lines.push(ok(`voter ${signature.voterToken}${calidus}: ed25519+message+credential verified - ${suffix}`));
+    if (!signature.valid || !signature.credentialMatched) {
+      lines.push(
+        fail(
+          `voter ${signature.voterToken}${calidus}: ${
+            signature.detail ??
+            `valid=${signature.valid} credentialMatched=${signature.credentialMatched}`
+          }`,
+        ),
+      );
+    } else {
+      const suffix = signature.calidus
+        ? "matched calidus key (pool delegation requires L1 cert lookup to verify, see notes)"
+        : `matched ${signature.credentialHrp} key credential`;
+      lines.push(ok(`voter ${signature.voterToken}${calidus}: ed25519+message+credential verified - ${suffix}`));
+    }
   }
   lines.push("");
 
   lines.push("--- Step 8: per-voter vote-history chain + voting-window enforcement");
   for (const history of report.historyResults) {
-    lines.push(
-      ok(
-        `voter ${history.voterToken}: history chain intact (${history.entries} entr${history.entries === 1 ? "y" : "ies"}) + within-window; last voteHash matches leaf`,
-      ),
-    );
+    if (history.ok === false) {
+      lines.push(fail(`voter ${history.voterToken}: ${history.detail ?? "history chain failed"}`));
+    } else {
+      lines.push(
+        ok(
+          `voter ${history.voterToken}: history chain intact (${history.entries} entr${history.entries === 1 ? "y" : "ies"}) + within-window; last voteHash matches leaf`,
+        ),
+      );
+    }
   }
   lines.push("");
 
   lines.push("--- Step 9: (601) UTxO lineage trace - fanout origin & rebalance check");
-  if (report.lineage?.fanoutTxHash) {
+  const lineageCheck = checkFor(report, "(601) lineage reaches Hydra fanout");
+  if (lineageCheck?.ok === false) {
+    lines.push(fail(`(601) lineage reaches Hydra fanout: ${lineageCheck.detail ?? "lineage check failed"}`));
+  } else if (report.lineage?.fanoutTxHash) {
     lines.push(
       `           [fanout]    tx ${short(report.lineage.fanoutTxHash)}  (601) came from script ${short(report.lineage.fanoutInputAddress, 24)}`,
     );
@@ -138,7 +177,11 @@ export function formatAuditReport(report: AuditReport): string {
 
   lines.push("--- Step 10: re-tally - published per-role counts match independent re-derivation");
   for (const tally of report.tallyResults) {
-    lines.push(ok(`Q ${tally.questionId} (${tally.method}): published tallies match independently re-derived counts`));
+    if (tally.ok) {
+      lines.push(ok(`Q ${tally.questionId} (${tally.method}): published tallies match independently re-derived counts`));
+    } else {
+      lines.push(fail(`Q ${tally.questionId} (${tally.method}): ${tally.detail ?? "published tally mismatch"}`));
+    }
   }
   lines.push("");
 

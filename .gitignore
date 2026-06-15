@@ -23,7 +23,9 @@ pnpm-debug.log*
 
 # Generated or downloaded audit artifacts
 snapshot.json
+*snapshot*.json
 calidus-to-pool.json
+*calidus*.json
 audit-export*.json
 *receipt*.json
 results.json
@@ -33,6 +35,10 @@ history/
 downloads/
 tmp/
 temp/
+
+# Keep checked mock fixtures versioned; do not commit real authority snapshots.
+!examples/
+!examples/mock-authority-snapshot.json
 
 # Editor and OS files
 .DS_Store

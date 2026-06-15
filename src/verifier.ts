@@ -35,11 +35,40 @@ export interface VerifyOptions {
   skipSignatures?: boolean;
 }
 
+export const DEFAULT_MAX_VOTE_VERSION = 50;
+
 function pushCheck(checks: AuditCheck[], name: string, ok: boolean, detail?: string): void {
   checks.push({ name, ok, detail });
-  if (!ok) {
-    throw new Error(`${name} failed${detail ? `: ${detail}` : ""}`);
+}
+
+function isHexWithBytes(value: string, bytes: number): boolean {
+  return new RegExp(`^[0-9a-fA-F]{${bytes * 2}}$`).test(value);
+}
+
+export function resolveExpectedSignedPayloadBallotId(
+  settlementBallotId: string,
+  matchedEvidence: Array<{ evidence: { ekklesia: { signedPayload: { ballotId: string } } } }>,
+): string {
+  const signedBallotIds = new Set(
+    matchedEvidence.map((matched) => matched.evidence.ekklesia.signedPayload.ballotId),
+  );
+  if (signedBallotIds.size === 0) {
+    throw new Error("No matched vote evidence available to resolve signed payload ballot id");
   }
+  if (signedBallotIds.size > 1) {
+    throw new Error(`Inconsistent signed payload ballot ids: ${Array.from(signedBallotIds).join(", ")}`);
+  }
+
+  const signedBallotId = Array.from(signedBallotIds)[0]!;
+  if (settlementBallotId === signedBallotId) {
+    return settlementBallotId;
+  }
+
+  if (isHexWithBytes(settlementBallotId, 28) && isHexWithBytes(signedBallotId, 12)) {
+    return signedBallotId;
+  }
+
+  return settlementBallotId;
 }
 
 async function findMatchedEvidence(
@@ -188,7 +217,7 @@ export async function verifyEkklesiaBallot(options: VerifyOptions): Promise<Audi
   const checks: AuditCheck[] = [];
   const blockfrost = new BlockfrostClient(options.network, options.blockfrostKey);
   const ipfs = new IpfsClient(options.ipfsGateway);
-  const maxVoteVersion = options.maxVoteVersion ?? 10;
+  const maxVoteVersion = options.maxVoteVersion ?? DEFAULT_MAX_VOTE_VERSION;
 
   const utxos = await blockfrost.addressUtxos(options.admin);
   const pairs = findBallotPairs(utxos);
@@ -249,41 +278,80 @@ export async function verifyEkklesiaBallot(options: VerifyOptions): Promise<Audi
 
   const matchedEvidence: MatchedEvidence[] = [];
   for (const entry of proofPackage.files) {
-    const matched = await findMatchedEvidence(ipfs, settlementDatum.evidenceCid, entry, maxVoteVersion);
-    matchedEvidence.push(matched);
-    pushCheck(
-      checks,
-      `vote evidence hash for ${entry.name}`,
-      normalizeHex(matched.contentHashHex) === normalizeHex(entry.contentHashHex),
-      `v${matched.version}`,
-    );
+    try {
+      const matched = await findMatchedEvidence(ipfs, settlementDatum.evidenceCid, entry, maxVoteVersion);
+      matchedEvidence.push(matched);
+      pushCheck(
+        checks,
+        `vote evidence hash for ${entry.name}`,
+        normalizeHex(matched.contentHashHex) === normalizeHex(entry.contentHashHex),
+        `v${matched.version}`,
+      );
+    } catch (error) {
+      pushCheck(checks, `vote evidence hash for ${entry.name}`, false, (error as Error).message);
+    }
   }
 
   const signatureResults: AuditReport["signatureResults"] = [];
   if (!options.skipSignatures) {
-    for (const matched of matchedEvidence) {
-      const evidence = matched.evidence;
-      const alternateCredentialId = evidence.ekklesia.calidusDeclaration?.calidusId;
-      for (const witness of evidence.ekklesia.witnesses) {
-        const verified = verifyWitness(witness, evidence.ekklesia.signedPayload, {
-          ballotId: settlementDatum.ballotId,
-          nonce: matched.version,
-          voterId: evidence.ekklesia.voterId,
-          alternateCredentialId,
-        });
-        signatureResults.push({
-          voterToken: matched.proofEntry.name,
-          credentialHrp: evidence.ekklesia.credentialHrp ?? "unknown",
-          calidus: Boolean(alternateCredentialId),
-          valid: verified.valid,
-          credentialMatched: verified.credentialMatched,
-        });
-        pushCheck(
-          checks,
-          `COSE signature for ${matched.proofEntry.name}`,
-          verified.valid && verified.credentialMatched,
-          `valid=${verified.valid} credentialMatched=${verified.credentialMatched}`,
-        );
+    let expectedSignedPayloadBallotId: string | undefined;
+    try {
+      expectedSignedPayloadBallotId = resolveExpectedSignedPayloadBallotId(
+        settlementDatum.ballotId,
+        matchedEvidence,
+      );
+      pushCheck(
+        checks,
+        "signed payload ballot id scope",
+        true,
+        expectedSignedPayloadBallotId === settlementDatum.ballotId
+          ? undefined
+          : `using signedPayload.ballotId ${expectedSignedPayloadBallotId}; (601).ballotId is fingerprint ${settlementDatum.ballotId}`,
+      );
+    } catch (error) {
+      pushCheck(checks, "signed payload ballot id scope", false, (error as Error).message);
+    }
+
+    if (expectedSignedPayloadBallotId) {
+      for (const matched of matchedEvidence) {
+        const evidence = matched.evidence;
+        const alternateCredentialId = evidence.ekklesia.calidusDeclaration?.calidusId;
+        for (const witness of evidence.ekklesia.witnesses) {
+          try {
+            const verified = verifyWitness(witness, evidence.ekklesia.signedPayload, {
+              ballotId: expectedSignedPayloadBallotId,
+              nonce: matched.version,
+              voterId: evidence.ekklesia.voterId,
+              alternateCredentialId,
+            });
+            const ok = verified.valid && verified.credentialMatched;
+            signatureResults.push({
+              voterToken: matched.proofEntry.name,
+              credentialHrp: evidence.ekklesia.credentialHrp ?? "unknown",
+              calidus: Boolean(alternateCredentialId),
+              valid: verified.valid,
+              credentialMatched: verified.credentialMatched,
+              detail: ok ? undefined : `valid=${verified.valid} credentialMatched=${verified.credentialMatched}`,
+            });
+            pushCheck(
+              checks,
+              `COSE signature for ${matched.proofEntry.name}`,
+              ok,
+              `valid=${verified.valid} credentialMatched=${verified.credentialMatched}`,
+            );
+          } catch (error) {
+            const detail = (error as Error).message;
+            signatureResults.push({
+              voterToken: matched.proofEntry.name,
+              credentialHrp: evidence.ekklesia.credentialHrp ?? "unknown",
+              calidus: Boolean(alternateCredentialId),
+              valid: false,
+              credentialMatched: false,
+              detail,
+            });
+            pushCheck(checks, `COSE signature for ${matched.proofEntry.name}`, false, detail);
+          }
+        }
       }
     }
   }
@@ -291,20 +359,32 @@ export async function verifyEkklesiaBallot(options: VerifyOptions): Promise<Audi
   const historyResults: AuditReport["historyResults"] = [];
   if (!options.skipHistory) {
     for (const matched of matchedEvidence) {
-      const history = await fetchHistory(
-        ipfs,
-        settlementDatum.evidenceCid,
-        matched.proofEntry.name,
-        matched.evidence.ekklesia.voterId,
-      );
-      matched.history = history;
-      const result = verifyHistoryChain(history, {
-        committedVoteHash: matched.proofEntry.contentHashHex,
-        windowOpen: ballotDatum.windowOpen,
-        windowClose: ballotDatum.windowClose,
-      });
-      historyResults.push({ voterToken: matched.proofEntry.name, entries: history.length });
-      pushCheck(checks, `history chain for ${matched.proofEntry.name}`, result.ok, result.errors.join("; "));
+      try {
+        const history = await fetchHistory(
+          ipfs,
+          settlementDatum.evidenceCid,
+          matched.proofEntry.name,
+          matched.evidence.ekklesia.voterId,
+        );
+        matched.history = history;
+        const result = verifyHistoryChain(history, {
+          committedVoteHash: matched.proofEntry.contentHashHex,
+          windowOpen: ballotDatum.windowOpen,
+          windowClose: ballotDatum.windowClose,
+        });
+        const detail = result.errors.join("; ");
+        historyResults.push({
+          voterToken: matched.proofEntry.name,
+          entries: history.length,
+          ok: result.ok,
+          detail: result.ok ? undefined : detail,
+        });
+        pushCheck(checks, `history chain for ${matched.proofEntry.name}`, result.ok, detail);
+      } catch (error) {
+        const detail = (error as Error).message;
+        historyResults.push({ voterToken: matched.proofEntry.name, ok: false, detail });
+        pushCheck(checks, `history chain for ${matched.proofEntry.name}`, false, detail);
+      }
     }
   }
 
@@ -312,36 +392,58 @@ export async function verifyEkklesiaBallot(options: VerifyOptions): Promise<Audi
     role: matched.evidence.ekklesia.credentialHrp ?? "unknown",
     votes: matched.evidence.ekklesia.signedPayload.votes,
   }));
-  const recomputed = recomputeQuestionTallies(ballotResponse.json.questions, voters);
-  const publishedTallies = publishedQuestionTallies(resultsResponse.json);
   const tallyResults: AuditReport["tallyResults"] = [];
-  for (const tally of recomputed) {
-    const published = publishedTallies.find((item) => {
-      return (
-        typeof item === "object" &&
-        item !== null &&
-        (item as { questionId?: unknown }).questionId === tally.questionId
-      );
-    });
-    const ok = JSON.stringify(tally) === JSON.stringify(published);
-    tallyResults.push({
-      questionId: tally.questionId,
-      method: tally.method,
-      title: ballotResponse.json.questions.find((question) => question.questionId === tally.questionId)?.question,
-      ok,
-    });
-    pushCheck(checks, `question tally ${tally.questionId}`, ok, tally.method);
+  try {
+    const recomputed = recomputeQuestionTallies(ballotResponse.json.questions, voters);
+    const publishedTallies = publishedQuestionTallies(resultsResponse.json);
+    for (const tally of recomputed) {
+      const published = publishedTallies.find((item) => {
+        return (
+          typeof item === "object" &&
+          item !== null &&
+          (item as { questionId?: unknown }).questionId === tally.questionId
+        );
+      });
+      const ok = JSON.stringify(tally) === JSON.stringify(published);
+      const detail = ok ? undefined : "published tally mismatch";
+      tallyResults.push({
+        questionId: tally.questionId,
+        method: tally.method,
+        title: ballotResponse.json.questions.find((question) => question.questionId === tally.questionId)?.question,
+        ok,
+        detail,
+      });
+      pushCheck(checks, `question tally ${tally.questionId}`, ok, detail ?? tally.method);
+    }
+  } catch (error) {
+    const detail = (error as Error).message;
+    for (const question of ballotResponse.json.questions) {
+      tallyResults.push({
+        questionId: question.questionId,
+        method: question.method,
+        title: question.question,
+        ok: false,
+        detail,
+      });
+      pushCheck(checks, `question tally ${question.questionId}`, false, detail);
+    }
   }
 
   let lineage: AuditReport["lineage"];
   if (!options.skipLineage) {
-    lineage = await traceInstanceLineage(blockfrost, pair);
-    pushCheck(
-      checks,
-      "(601) lineage reaches Hydra fanout",
-      Boolean(lineage.fanoutTxHash),
-      lineage.warnings.join("; "),
-    );
+    try {
+      lineage = await traceInstanceLineage(blockfrost, pair);
+      pushCheck(
+        checks,
+        "(601) lineage reaches Hydra fanout",
+        Boolean(lineage.fanoutTxHash),
+        lineage.warnings.join("; "),
+      );
+    } catch (error) {
+      const detail = (error as Error).message;
+      lineage = { rebalanceHops: 0, warnings: [detail] };
+      pushCheck(checks, "(601) lineage reaches Hydra fanout", false, detail);
+    }
   }
 
   const votersByRole = resultRecord(resultsResponse.json, "votersByRole") ?? countByRole(voters);
@@ -407,10 +509,22 @@ export async function verifyEkklesiaBallot(options: VerifyOptions): Promise<Audi
     },
     resultsBytes: resultsResponse.raw.length,
     proofEntries: proofPackage.files,
-    evidenceMatches: matchedEvidence.map((matched) => ({
-      voterToken: matched.proofEntry.name,
-      version: matched.version,
-    })),
+    evidenceMatches: proofPackage.files.map((entry) => {
+      const matched = matchedEvidence.find((candidate) => candidate.proofEntry.name === entry.name);
+      if (matched) {
+        return {
+          voterToken: matched.proofEntry.name,
+          version: matched.version,
+        };
+      }
+      return {
+        voterToken: entry.name,
+        ok: false,
+        detail:
+          checks.find((check) => check.name === `vote evidence hash for ${entry.name}`)?.detail ??
+          "No matching vote evidence",
+      };
+    }),
     voters: matchedEvidence.map((matched) => ({
       voterToken: matched.proofEntry.name,
       voterId: matched.evidence.ekklesia.voterId,
